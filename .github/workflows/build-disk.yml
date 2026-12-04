@@ -169,7 +169,27 @@ jobs:
           mon "sendkey ret"
 
           # First login: desktop, panel, start button
-          for t in $(seq -w 10 10 240); do sleep 10; shot "desktop-${t}s"; done
+          for t in $(seq -w 10 10 120); do sleep 10; shot "desktop-${t}s"; done
+
+          # Ctrl+Alt+T opens a terminal: show the kernel command line and the fastfetch logo,
+          # then open the About page.
+          typestr() {
+            local s="$1" i ch k
+            for ((i = 0; i < ${#s}; i++)); do
+              ch="${s:i:1}"
+              case "${ch}" in
+                ' ') k=spc ;; '/') k=slash ;; ';') k=semicolon ;; '-') k=minus ;;
+                '.') k=dot ;; '&') k=shift-7 ;; '_') k=shift-minus ;;
+                [A-Z]) k="shift-${ch,,}" ;; *) k="${ch}" ;;
+              esac
+              mon "sendkey ${k}"; sleep 0.08
+            done
+          }
+          mon "sendkey ctrl-alt-t"; sleep 20; shot "terminal-open"
+          typestr "clear; cat /proc/cmdline; fastfetch"; mon "sendkey ret"
+          sleep 10; shot "terminal-fastfetch"
+          typestr "kinfocenter &"; mon "sendkey ret"
+          sleep 25; shot "about"
           mon "quit" || true
           ls -la shots
 

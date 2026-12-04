@@ -51,19 +51,41 @@ ln -sf "${WALL_JXL}" /usr/share/backgrounds/default-dark.jxl
 grep -rnI -E 'convergence|backgrounds/default' /usr/share/plasma /usr/lib/plasmalogin /etc/xdg 2>/dev/null | head -20 || true
 
 ### 3. Orange accent ------------------------------------------------------------------
-# System defaults for new users. Selected text goes dark on orange (white fails contrast).
-KW=(kwriteconfig6 --file /etc/xdg/kdeglobals)
-"${KW[@]}" --group General --key AccentColor "${ORANGE_RGB}"
-"${KW[@]}" --group General --key LastUsedCustomAccentColor "${ORANGE_RGB}"
-for group in Button View Window Complementary Header Tooltip Selection; do
-    "${KW[@]}" --group "Colors:${group}" --key DecorationFocus "${ORANGE_RGB}"
-    "${KW[@]}" --group "Colors:${group}" --key DecorationHover "${ORANGE_RGB}"
+# Plasma applies the look-and-feel's colour scheme on first login, which overrides
+# /etc/xdg/kdeglobals, so the orange goes into those scheme files (and the panel theme's
+# colours) as well. Selected text goes dark on orange (white fails contrast).
+paint_orange() {
+    local KW=(kwriteconfig6 --file "$1")
+    "${KW[@]}" --group General --key AccentColor "${ORANGE_RGB}"
+    "${KW[@]}" --group General --key LastUsedCustomAccentColor "${ORANGE_RGB}"
+    for group in Button View Window Complementary Header Tooltip Selection; do
+        "${KW[@]}" --group "Colors:${group}" --key DecorationFocus "${ORANGE_RGB}"
+        "${KW[@]}" --group "Colors:${group}" --key DecorationHover "${ORANGE_RGB}"
+    done
+    "${KW[@]}" --group Colors:Selection --key BackgroundNormal "${ORANGE_RGB}"
+    "${KW[@]}" --group Colors:Selection --key BackgroundAlternate "204,68,0"
+    "${KW[@]}" --group Colors:Selection --key ForegroundNormal "${INK_RGB}"
+    "${KW[@]}" --group Colors:Selection --key ForegroundActive "${INK_RGB}"
+    "${KW[@]}" --group Colors:View --key ForegroundLink "${ORANGE_RGB}"
+    echo "painted orange: $1"
+}
+paint_orange /etc/xdg/kdeglobals
+ls /usr/share/color-schemes/
+for defaults in /usr/share/plasma/look-and-feel/*/contents/defaults; do
+    scheme="$(kreadconfig6 --file "${defaults}" --group kdeglobals --group General --key ColorScheme)"
+    theme="$(kreadconfig6 --file "${defaults}" --group plasmarc --group Theme --key name)"
+    echo "${defaults}: ColorScheme=${scheme} Theme=${theme}"
+    if [[ -n "${scheme}" && -f "/usr/share/color-schemes/${scheme}.colors" ]]; then
+        paint_orange "/usr/share/color-schemes/${scheme}.colors"
+    fi
+    if [[ -n "${theme}" && -f "/usr/share/plasma/desktoptheme/${theme}/colors" ]]; then
+        paint_orange "/usr/share/plasma/desktoptheme/${theme}/colors"
+    fi
 done
-"${KW[@]}" --group Colors:Selection --key BackgroundNormal "${ORANGE_RGB}"
-"${KW[@]}" --group Colors:Selection --key BackgroundAlternate "204,68,0"
-"${KW[@]}" --group Colors:Selection --key ForegroundNormal "${INK_RGB}"
-"${KW[@]}" --group Colors:Selection --key ForegroundActive "${INK_RGB}"
-"${KW[@]}" --group Colors:View --key ForegroundLink "${ORANGE_RGB}"
+# Breeze schemes too, in case someone switches back to stock KDE looks.
+for f in /usr/share/color-schemes/BreezeDark.colors /usr/share/color-schemes/BreezeClassic.colors; do
+    [[ -f "$f" ]] && paint_orange "$f"
+done
 # GTK / libadwaita apps follow GNOME's accent key; Bazzite's terminal logo reads it too.
 cat > /usr/share/glib-2.0/schemas/zz3-ctrlaltlinux.gschema.override <<'EOF'
 [org.gnome.desktop.interface]
