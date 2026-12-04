@@ -6,7 +6,7 @@ SHOTS="${SHOTS:-${PWD}/shots}"
 
 vm_setup() {
     sudo apt-get update -y
-    sudo apt-get install -y qemu-system-x86 qemu-utils ovmf socat xorriso
+    sudo apt-get install -y qemu-system-x86 qemu-utils ovmf socat xorriso imagemagick
     echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
         sudo tee /etc/udev/rules.d/99-kvm4all.rules
     sudo udevadm control --reload-rules
@@ -57,11 +57,35 @@ typestr() {
     if ((xt)); then set -x; fi
 }
 
+# screen_lit <png>: true if the picture isn't a dark, text-only screen. A text console
+# averages about 0.002 brightness, the login screen about 0.25.
+screen_lit() {
+    local m
+    m="$(convert "$1" -colorspace Gray -format '%[fx:mean]' info: 2>/dev/null || echo 0)"
+    echo "screen brightness ${m}"
+    awk -v m="${m}" 'BEGIN { exit !(m > 0.05) }'
+}
+
 # desktop_check <password> <shot prefix>
 # From the login screen: sign in, then capture the desktop, a terminal (Ctrl+Alt+T) running
 # fastfetch and printing the kernel command line, and the About page.
+# Fails without typing anything if no graphical login screen shows up within a minute, so
+# the password never lands on a text console where it would show in the screenshots.
 desktop_check() {
-    local pw="$1" p="$2" t
+    local pw="$1" p="$2" t lit=0
+    for t in 1 2 3 4 5 6; do
+        shot "${p}login"
+        sleep 1
+        if screen_lit "${SHOTS}/${p}login.png"; then
+            lit=1
+            break
+        fi
+        sleep 9
+    done
+    if ((lit == 0)); then
+        echo "::error::no graphical login screen came up, so the test didn't sign in"
+        return 1
+    fi
     typestr "${pw}"
     mon "sendkey ret"
     for t in $(seq -w 10 10 120); do

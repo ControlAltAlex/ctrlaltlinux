@@ -117,6 +117,8 @@ for t in $(seq -w 3 3 240); do
     sleep 3
     shot "3-first-boot-${t}s"
 done
-desktop_check "${PW}" "3-installed-"
+RESULT=0
+desktop_check "${PW}" "3-installed-" || RESULT=1
 vm_stop
 ls -la "${SHOTS}"
+exit "${RESULT}"
