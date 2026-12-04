@@ -81,16 +81,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # The test VM gets a login with a random password that only this job knows, so the
-      # boot test can sign in. The VM disk itself is never uploaded.
-      - name: Add a throwaway login for the boot test
-        if: matrix.disk-type == 'qcow2'
+      # The test VMs get a login with a random password that only this job knows, so the boot
+      # tests can sign in. The VM disks themselves are never uploaded.
+      - name: Make a throwaway login for the boot tests
         run: |
           PW="$(openssl rand -hex 10)"
           echo "::add-mask::${PW}"
-          echo "TEST_PW=${PW}" >> "${GITHUB_ENV}"
           HASH="$(openssl passwd -6 "${PW}")"
-          printf '\n[[customizations.user]]\nname = "alex"\npassword = "%s"\ngroups = ["wheel"]\n' "${HASH}" >> disk_config/disk.toml
+          echo "TEST_PW=${PW}" >> "${GITHUB_ENV}"
+          echo "TEST_PW_HASH=${HASH}" >> "${GITHUB_ENV}"
+          if [[ "${{ matrix.disk-type }}" == "qcow2" ]]; then
+            printf '\n[[customizations.user]]\nname = "alex"\npassword = "%s"\ngroups = ["wheel"]\n' "${HASH}" >> disk_config/disk.toml
+          fi
 
       # bootc-image-builder only knows the package repos of distros it ships definitions for, and
       # Bazzite (os-release ID=bazzite) isn't one, so point the installer build at Fedora's own
@@ -135,62 +137,16 @@ jobs:
         env:
           OUT: ${{ steps.build.outputs.output-directory }}
         run: |
+          . .github/scripts/vm.sh
+          vm_setup
           set -x
-          sudo apt-get update -y
-          sudo apt-get install -y qemu-system-x86 ovmf socat
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          ls -la /dev/kvm
-
           DISK="$(find "${OUT}" -name '*.qcow2' | head -n1)"
-          CODE="$(ls /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd 2>/dev/null | head -n1)"
-          VARS="$(ls /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd 2>/dev/null | head -n1)"
-          cp "${VARS}" /tmp/vars.fd
-          mkdir -p shots
-
-          qemu-system-x86_64 -enable-kvm -machine q35 -cpu host -smp 4 -m 8G \
-            -drive if=pflash,format=raw,readonly=on,file="${CODE}" \
-            -drive if=pflash,format=raw,file=/tmp/vars.fd \
-            -drive file="${DISK}",if=virtio,format=qcow2 \
-            -device virtio-vga,xres=1920,yres=1080 -display none \
-            -netdev user,id=n0 -device virtio-net-pci,netdev=n0 \
-            -monitor unix:/tmp/qmon.sock,server,nowait \
-            -daemonize
-
-          mon() { echo "$1" | socat - UNIX-CONNECT:/tmp/qmon.sock >/dev/null; }
-          shot() { mon "screendump ${PWD}/shots/$1.png -f png"; }
-
+          cp "${OVMF_VARS}" /tmp/vars.fd
+          vm_start /tmp/vars.fd -drive file="${DISK}",if=virtio,format=qcow2
           # Boot: GRUB, boot splash, login screen
           for t in $(seq -w 5 5 180); do sleep 5; shot "boot-${t}s"; done
-
-          # Sign in: type the throwaway password, one key at a time (it's hex, so 0-9 a-f)
-          for ch in $(echo "${TEST_PW}" | grep -o .); do mon "sendkey ${ch}"; sleep 0.15; done
-          mon "sendkey ret"
-
-          # First login: desktop, panel, start button
-          for t in $(seq -w 10 10 120); do sleep 10; shot "desktop-${t}s"; done
-
-          # Ctrl+Alt+T opens a terminal: show the kernel command line and the fastfetch logo,
-          # then open the About page.
-          typestr() {
-            local s="$1" i ch k
-            for ((i = 0; i < ${#s}; i++)); do
-              ch="${s:i:1}"
-              case "${ch}" in
-                ' ') k=spc ;; '/') k=slash ;; ';') k=semicolon ;; '-') k=minus ;;
-                '.') k=dot ;; '&') k=shift-7 ;; '_') k=shift-minus ;;
-                [A-Z]) k="shift-${ch,,}" ;; *) k="${ch}" ;;
-              esac
-              mon "sendkey ${k}"; sleep 0.08
-            done
-          }
-          mon "sendkey ctrl-alt-t"; sleep 20; shot "terminal-open"
-          typestr "clear; cat /proc/cmdline; fastfetch"; mon "sendkey ret"
-          sleep 10; shot "terminal-fastfetch"
-          typestr "kinfocenter &"; mon "sendkey ret"
-          sleep 25; shot "about"
-          mon "quit" || true
+          desktop_check "${TEST_PW}" ""
+          vm_stop
           ls -la shots
 
       - name: Upload boot test screenshots
@@ -212,6 +168,33 @@ jobs:
           retention-days: 0
           compression-level: 0
           overwrite: true
+
+      - name: Free space for the ISO install test
+        if: matrix.disk-type == 'anaconda-iso' && inputs.platform != 'arm64'
+        run: |
+          sudo podman system prune -af || true
+          df -h / /mnt
+
+      # Boots the ISO, installs it unattended onto a blank virtual disk, then boots and checks
+      # the installed system. See .github/scripts/iso-install-test.sh.
+      - name: ISO install test in QEMU
+        if: matrix.disk-type == 'anaconda-iso' && inputs.platform != 'arm64'
+        continue-on-error: true
+        timeout-minutes: 100
+        env:
+          OUT: ${{ steps.build.outputs.output-directory }}
+        run: |
+          ISO="$(find "${OUT}" -name '*.iso' | head -n1)"
+          SHOTS="${PWD}/iso-shots" bash .github/scripts/iso-install-test.sh "${ISO}" "${TEST_PW}" "${TEST_PW_HASH}"
+
+      - name: Upload ISO test screenshots
+        if: matrix.disk-type == 'anaconda-iso' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iso-test-screenshots
+          path: iso-shots/
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload to S3
         if: matrix.disk-type == 'anaconda-iso' && inputs.upload-to-s3 == true && github.event_name != 'pull_request'
