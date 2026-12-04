@@ -1,0 +1,41 @@
+#!/usr/bin/bash
+# Installs the apps in /usr/share/ctrlaltlinux/flatpaks.list from Flathub.
+# Run by ctrlaltlinux-flatpaks.service on first boot; safe to run again.
+set -uo pipefail
+
+LIST=/usr/share/ctrlaltlinux/flatpaks.list
+STAMP_DIR=/var/lib/ctrlaltlinux
+STAMP="${STAMP_DIR}/flatpaks-done"
+
+flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true
+flatpak remote-modify --system --enable flathub || true
+
+# Wait up to two minutes for Flathub to answer, so a slow network doesn't fail the run.
+for _ in $(seq 1 24); do
+    if flatpak remote-ls --system --columns=application flathub >/dev/null 2>&1; then break; fi
+    sleep 5
+done
+
+installed="$(flatpak list --system --columns=ref)"
+failed=0
+while read -r ref; do
+    [[ -z "${ref}" || "${ref}" == \#* ]] && continue
+    short="${ref#*/}"
+    if grep -qxF "${short}" <<<"${installed}"; then
+        echo "already installed: ${short}"
+        continue
+    fi
+    echo "installing: ${ref}"
+    if ! flatpak install --system --noninteractive --or-update flathub "${ref}"; then
+        echo "could not install ${ref}" >&2
+        failed=$((failed + 1))
+    fi
+done < "${LIST}"
+
+if [[ "${failed}" -eq 0 ]]; then
+    mkdir -p "${STAMP_DIR}" && touch "${STAMP}"
+    echo "CtrlAltLinux apps are installed."
+else
+    echo "${failed} app(s) failed; they'll be retried next boot." >&2
+    exit 1
+fi

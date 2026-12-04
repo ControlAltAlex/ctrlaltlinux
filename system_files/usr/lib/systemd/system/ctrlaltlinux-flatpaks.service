@@ -1,0 +1,14 @@
+[Unit]
+Description=CtrlAltLinux: install default apps from Flathub
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/ctrlaltlinux/flatpaks-done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ctrlaltlinux-flatpaks
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

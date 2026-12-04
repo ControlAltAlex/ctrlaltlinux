@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "CtrlAltAlex"
+            }
+        ],
+        "Id": "CtrlAltLinux",
+        "License": "CC-BY-SA-4.0",
+        "Name": "CtrlAltLinux"
+    }
+}
